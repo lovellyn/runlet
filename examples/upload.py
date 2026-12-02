@@ -5,7 +5,6 @@ import asyncio
 import hashlib
 import json
 import os
-from contextlib import aclosing
 from pathlib import Path
 
 import httpx2 as httpx
@@ -13,13 +12,7 @@ from mcp.client import Client
 from mcp.client.streamable_http import streamable_http_client
 from mcp.types.version import LATEST_MODERN_VERSION
 
-from examples.client import (
-    TRANSFER_CHUNK_BYTES,
-    check_transfer_client,
-    connection_headers,
-    data,
-    transfer_http_client,
-)
+from examples.client import connection_headers, data
 
 
 def _fingerprint(path: Path) -> tuple[int, str]:
@@ -33,15 +26,14 @@ def _fingerprint(path: Path) -> tuple[int, str]:
 
 async def upload_file(
     client: Client,
-    http: httpx.AsyncClient,
     workspace_id: str,
     source: Path,
     destination: str,
     *,
     overwrite: bool = False,
+    gateway_headers: dict[str, str] | None = None,
 ) -> dict:
-    """Stream a local file through the caller's reusable transfer client."""
-    check_transfer_client(http)
+    """Send metadata over MCP and stream file bytes through a separate HTTP connection."""
     size, checksum = await asyncio.to_thread(_fingerprint, source)
     upload = data(
         await client.call_tool(
@@ -58,27 +50,24 @@ async def upload_file(
 
     async def chunks():
         with source.open("rb") as stream:
-            while chunk := await asyncio.to_thread(stream.read, TRANSFER_CHUNK_BYTES):
+            while chunk := await asyncio.to_thread(stream.read, 65_536):
                 yield chunk
 
-    try:
-        async with aclosing(chunks()) as body:
-            response = await http.put(
-                upload["upload_url"],
-                headers={"Content-Type": "application/octet-stream", "Content-Length": str(size)},
-                content=body,
-                follow_redirects=False,
-            )
-    except httpx.TransportError:
-        raise RuntimeError(
-            "Upload connection failed; inspect the destination before retrying"
-        ) from None
-    if response.status_code != 201:
-        raise RuntimeError(f"Upload failed with HTTP {response.status_code}")
-    result = response.json()
-    if result != {"path": destination, "size_bytes": size, "sha256": checksum}:
-        raise RuntimeError("Upload response did not match the requested file")
-    return result
+    # The upload ticket authorizes one destination. Do not forward the sandbox's main key.
+    async with httpx.AsyncClient(
+        headers={"User-Agent": "Runlet-Client/0.4.0", **(gateway_headers or {})},
+        timeout=httpx.Timeout(360, connect=10),
+    ) as uploader:
+        response = await uploader.put(
+            upload["upload_url"],
+            headers={"Content-Type": "application/octet-stream", "Content-Length": str(size)},
+            content=chunks(),
+        )
+        response.raise_for_status()
+        result = response.json()
+        if result != {"path": destination, "size_bytes": size, "sha256": checksum}:
+            raise RuntimeError("Upload response did not match the requested file")
+        return result
 
 
 async def main() -> None:
@@ -89,12 +78,12 @@ async def main() -> None:
     parser.add_argument("--overwrite", action="store_true")
     arguments = parser.parse_args()
     url = os.getenv("SANDBOX_URL", "http://localhost:8000/mcp")
-    async with (
-        httpx.AsyncClient(
-            headers=connection_headers(), timeout=httpx.Timeout(120, connect=10)
-        ) as http,
-        transfer_http_client() as transfer_http,
-    ):
+    gateway_headers = {}
+    if gateway_token := os.getenv("GATEWAY_TOKEN"):
+        gateway_headers["Authorization"] = f"Bearer {gateway_token}"
+    async with httpx.AsyncClient(
+        headers=connection_headers(), timeout=httpx.Timeout(120, connect=10)
+    ) as http:
         async with Client(
             streamable_http_client(url, http_client=http),
             mode=LATEST_MODERN_VERSION,
@@ -102,11 +91,11 @@ async def main() -> None:
         ) as client:
             result = await upload_file(
                 client,
-                transfer_http,
                 arguments.workspace_id,
                 arguments.source,
                 arguments.destination,
                 overwrite=arguments.overwrite,
+                gateway_headers=gateway_headers,
             )
             print(json.dumps(result))
 

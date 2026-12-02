@@ -74,7 +74,11 @@ async def test_mcp_upload_streams_binary_larger_than_mcp_body_limit_and_exports(
         http.headers.clear()
 
         async def body():
-            for offset in range(0, len(payload), 65_536):
+            # Cross a batch boundary, send a large direct-write chunk, then finish with a tail.
+            large = module.UPLOAD_WRITE_BATCH_BYTES
+            yield payload[:40_000]
+            yield payload[40_000 : 40_000 + large]
+            for offset in range(40_000 + large, len(payload), 65_536):
                 yield payload[offset : offset + 65_536]
 
         response = await http.put(upload["upload_url"], content=body())

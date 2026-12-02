@@ -20,6 +20,7 @@ from .errors import SandboxError
 from .files import _finish_io
 from .workspaces import Workspace, Workspaces
 
+UPLOAD_WRITE_BATCH_BYTES = 1024 * 1024
 UPLOAD_PATH = re.compile(r"/uploads/[A-Za-z0-9_-]{43}\Z")
 UPLOAD_HEADERS = {
     "Cache-Control": "no-store",
@@ -205,6 +206,12 @@ class Uploads:
         stream, temporary = open_temporary()
         try:
             digest, size = hashlib.sha256(), 0
+            pending = bytearray()
+
+            def write_chunk(data: bytes | bytearray) -> None:
+                stream.write(data)
+                digest.update(data)
+
             async for chunk in request.stream():
                 if not chunk:
                     continue
@@ -212,14 +219,23 @@ class Uploads:
                 if size > item.size_bytes:
                     return _error("file_too_large", 413)
 
-                def write_chunk(data: bytes = chunk) -> None:
-                    stream.write(data)
-                    digest.update(data)
-
-                await _finish_io(write_chunk)
-            await _finish_io(stream.close)
+                if pending and len(pending) + len(chunk) > UPLOAD_WRITE_BATCH_BYTES:
+                    await _finish_io(lambda: write_chunk(pending))
+                    pending.clear()
+                if len(chunk) >= UPLOAD_WRITE_BATCH_BYTES:
+                    # The ASGI server already supplied a large block. Write it without copying.
+                    await _finish_io(lambda data=chunk: write_chunk(data))
+                else:
+                    pending.extend(chunk)
             if size != item.size_bytes:
                 return _error("size_mismatch", 400)
+
+            def finish_receive() -> None:
+                if pending:
+                    write_chunk(pending)
+                stream.close()
+
+            await _finish_io(finish_receive)
             checksum = digest.hexdigest()
             if checksum != item.sha256:
                 return _error("checksum_mismatch", 400)

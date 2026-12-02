@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.2 — 2026-12-02
+
+- Batch streamed upload writes into at most 1 MiB of staging memory per upload.
+  Write large incoming chunks directly. Check byte count and SHA-256 before
+  atomically publishing the verified file.
+- Retain 256 KiB download response chunks and return the examples to their
+  pre-0.5.1 scope.
+
 ## 0.5.1 — 2026-12-02
 
 - Increase download response chunks and harness upload reads to 256 KiB.
