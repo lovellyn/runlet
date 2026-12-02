@@ -35,10 +35,23 @@ Cloudflare's workers.dev Browser Integrity Check can reject Python's default
 urllib user agent; an application identifier such as Runlet-Client/1.0 works
 without impersonating a browser. See the [Cloudflare guidance](https://developers.cloudflare.com/support/troubleshooting/http-status-codes/cloudflare-1xxx-errors/error-1010/).
 
-The agent harness can stream the bytes into its own workspace, verify sha256,
-and register the result with its host's file/download interface. Returning this
-URL does not itself create a ChatGPT attachment or a sandbox: link. Presentation
-and any durable artifact storage belong to the harness or host application.
+The bundled client exports and downloads a file from the repository root:
+
+~~~bash
+python -m examples.download WORKSPACE_ID dist/result.zip ./result.zip
+~~~
+
+It uses SANDBOX_URL, SANDBOX_TOKEN, and optional GATEWAY_TOKEN. The reusable
+download_file(http, export, destination) helper in examples/download.py accepts
+the metadata from file_export and the same transfer_http_client() used for uploads.
+It streams into a temporary file beside the destination and checks the size and
+SHA-256 before atomically replacing the destination. It makes up to three GET
+attempts using the same URL, resuming with Range and If-Range after interruption
+or restarting from byte zero when a gateway sends the whole file. If the export
+expires, request a new export. On failure the partial file is removed.
+
+The harness can register the finished file with its host's download or attachment
+interface.
 
 ## Access and routing
 

@@ -97,6 +97,8 @@ def _not_found() -> JSONResponse:
 
 
 class _DownloadResponse(FileResponse):
+    chunk_size = 256 * 1024
+
     def __init__(self, owner: "Exports", token: str, export: Export):
         super().__init__(
             export.path,

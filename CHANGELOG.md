@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.1 — 2026-12-02
+
+- Increase download response chunks and harness upload reads to 256 KiB.
+- Reuse a dedicated HTTP client across uploads and downloads.
+- Add a download client that resumes interrupted transfers and verifies each
+  file before publishing it atomically.
+
 ## 0.5.0 — 2026-11-17
 
 - Add explicit completion/output wait modes to exec and job_status. Both default

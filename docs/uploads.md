@@ -24,7 +24,7 @@ disabled when PUBLIC_BASE_URL is unset.
 3. Stream the original bytes to the returned upload_url with HTTP PUT. Do not
    encode them as base64 or wrap them in JSON/multipart:
    ~~~bash
-   curl --fail --user-agent 'Runlet-Client/0.4.0' \
+   curl --fail --user-agent 'Runlet-Client/1.0' \
      --upload-file project.zip "$upload_url"
    ~~~
 4. A successful PUT returns HTTP 201 and path, size_bytes, and sha256. The agent
@@ -43,9 +43,14 @@ SANDBOX_URL, SANDBOX_TOKEN, and optional GATEWAY_TOKEN as examples/client.py:
 python -m examples.upload WORKSPACE_ID ./project.zip inputs/project.zip
 ~~~
 
-Add --overwrite only when replacement is intended. It never prints the upload URL
-or sends X-Sandbox-Token on the PUT connection. It does not follow redirects with
-the gateway credential. Keep the source file unchanged during hashing/upload.
+Add --overwrite when replacement is intended. Keep the source file unchanged
+during hashing and upload.
+
+In a harness, create one transfer_http_client() from examples.client and pass it
+as the second argument to upload_file for each file. Reusing the client keeps
+connections open for a batch. It streams 256 KiB file reads by default. Use a
+separate MCP client with X-Sandbox-Token for ticket creation. The transfer client
+uses the optional gateway credential and leaves redirects disabled.
 
 ## Capabilities and atomic writes
 

@@ -10,12 +10,27 @@ from mcp.client import Client
 from mcp.client.streamable_http import streamable_http_client
 from mcp.types.version import LATEST_MODERN_VERSION
 
+TRANSFER_CHUNK_BYTES = 256 * 1024
+
 
 def connection_headers() -> dict[str, str]:
     headers = {"X-Sandbox-Token": os.environ["SANDBOX_TOKEN"]}
     if gateway_token := os.getenv("GATEWAY_TOKEN"):
         headers["Authorization"] = f"Bearer {gateway_token}"
     return headers
+
+
+def transfer_http_client() -> httpx.AsyncClient:
+    """Create a capability-only HTTP client that can be reused across transfers."""
+    headers = {"User-Agent": "Runlet-Client/1.0"}
+    if gateway_token := os.getenv("GATEWAY_TOKEN"):
+        headers["Authorization"] = f"Bearer {gateway_token}"
+    return httpx.AsyncClient(headers=headers, timeout=httpx.Timeout(360, connect=10))
+
+
+def check_transfer_client(http: httpx.AsyncClient) -> None:
+    if "X-Sandbox-Token" in http.headers:
+        raise ValueError("Use a separate HTTP client for transfer URLs")
 
 
 def data(result) -> dict:
