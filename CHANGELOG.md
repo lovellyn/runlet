@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.7.0 — 2026-12-14
 
 - Allow job_status to wait up to MAX_JOB_STATUS_WAIT_SECONDS (default 300).
   Keep exec and job_write_stdin capped at 20 seconds.
