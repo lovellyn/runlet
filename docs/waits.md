@@ -9,7 +9,14 @@ subscription is required.
 | Argument | exec default | job_status default | Meaning |
 | --- | --- | --- | --- |
 | wait_for | completion | completion | completion or output |
-| wait_seconds | 2 | 20 | Maximum wait, from 0 to 20 seconds |
+| wait_seconds | 2 | 20 | From zero to the tool's maximum, in seconds |
+| max_output_bytes | RESPONSE_BYTES | RESPONSE_BYTES | Raw output bytes per page |
+
+The maximum wait for exec and job_write_stdin is 20 seconds. For job_status,
+MAX_JOB_STATUS_WAIT_SECONDS sets the maximum (default 300). Check
+`server_info.waiting.job_status.max_seconds` before requesting a long wait.
+Choose a wait below the client and proxy timeouts. After a disconnect, resume
+with the same job ID and the last cursor received.
 
 Completion mode waits for the job to finish or the wait deadline. Log writes
 do not wake it. This is useful for builds/tests when the agent needs the result
@@ -29,8 +36,8 @@ snapshot with state=running; it does not stop the job or reset its execution
 timeout. The exec timeout separately limits execution. Cancelling an MCP wait
 also leaves the job running; job_cancel explicitly stops it.
 
-server_info.waiting advertises the maximum wait, fixed output batch window, mode
-default, and wait_seconds defaults. Waiting does not occupy an extra shell-job
+server_info.waiting reports default_seconds and max_seconds for each tool
+and the shared output_batch_ms. Waiting does not occupy an extra shell-job
 slot or block other tools.
 
 ## Examples
@@ -54,7 +61,8 @@ If it is still running, call job_status:
   "job_id": "BOOT-JOB",
   "cursor": 123,
   "wait_for": "completion",
-  "wait_seconds": 20
+  "wait_seconds": 120,
+  "max_output_bytes": 8192
 }
 ~~~
 
@@ -66,6 +74,15 @@ interacting with a process. Its default remains wait_seconds=0. Its cursor and
 input-offset replay protections are independent.
 
 ## Cursors and retained output
+
+For exec, job_status and job_write_stdin, max_output_bytes accepts 1 through
+server_info.response_bytes. Omitting it uses the full page size. A full page
+ends an output-mode wait immediately. Completion waits still ignore log writes.
+Changing the budget between calls does not change job identity or retention.
+
+The limit counts bytes before UTF-8 decoding, excluding metadata. A page boundary
+can split a character, resulting in replacement characters. For byte-exact logs,
+redirect output to a file and retrieve the file.
 
 Each response returns bounded output starting at cursor, plus next_cursor,
 has_more, and truncated. Pass next_cursor to the next read. Cursors count bytes,
@@ -116,5 +133,5 @@ helper does not summarize or discard fields, silently retry failed calls, replay
 commands after a restart, or cancel the job when iteration stops. The caller owns
 job cancellation, reconnection, full-log storage, and model-notification policy.
 
-The helper requires a positive wait_seconds up to 20 to avoid a busy polling
+The helper requires a finite positive wait_seconds to avoid a busy polling
 loop; it uses immediate reads internally to drain available pages.

@@ -1,6 +1,7 @@
 """Smoke client: export SANDBOX_TOKEN, then run python examples/client.py."""
 
 import asyncio
+import math
 import os
 from collections.abc import AsyncIterator
 from typing import Literal
@@ -37,8 +38,8 @@ async def follow_job(
     Truncation flags remain visible. Errors propagate; this never replays a command or
     cancels its job when the consumer stops waiting. Complete logs belong in a server file.
     """
-    if not 0 < wait_seconds <= 20:
-        raise ValueError("Use 0 < wait_seconds <= 20 for a polling loop")
+    if not math.isfinite(wait_seconds) or wait_seconds <= 0:
+        raise ValueError("Use a finite positive wait_seconds for a polling loop")
     if wait_for not in {"completion", "output"}:
         raise ValueError("wait_for must be completion or output")
     while True:

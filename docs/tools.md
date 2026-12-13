@@ -88,6 +88,7 @@ workspace_not_found instead of silently creating an empty directory.
   "cwd": ".",
   "wait_seconds": 2,
   "wait_for": "completion",
+  "max_output_bytes": 8192,
   "timeout": 300,
   "request_id": "optional-client-generated-id"
 }
@@ -101,6 +102,11 @@ Both exec and job_status default to wait_for=completion. exec waits up to 2
 seconds by default; job_status waits up to 20. Log writes do not end a completion
 wait. Choose wait_for=output for a fixed 200 ms output batch, with immediate
 return on job completion or a full response. wait_seconds=0 reads immediately.
+
+Only job_status can wait beyond 20 seconds. Check server_info.waiting for
+each tool's default and maximum. Set max_output_bytes on exec, job_status or
+job_write_stdin to request a smaller output page (1 to server_info.response_bytes).
+The limit applies to raw output bytes before decoding and leaves stdin unchanged.
 
 Call job_status with the job_id and previous next_cursor for subsequent bytes.
 Drain has_more using wait_seconds=0, even after the command finishes. Reaching

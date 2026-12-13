@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Allow job_status to wait up to MAX_JOB_STATUS_WAIT_SECONDS (default 300).
+  Keep exec and job_write_stdin capped at 20 seconds.
+- Replace the flat server_info.waiting fields with per-tool defaults and limits
+  and a shared output_batch_ms.
+- Add max_output_bytes to exec, job_status and job_write_stdin for smaller
+  output pages without changing retained logs.
+
 ## 0.6.0 — 2026-12-13
 
 - Add audio_read for native MCP audio previews from workspace audio and video files.

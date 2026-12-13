@@ -87,7 +87,7 @@ async def test_follow_job_terminal_initial_snapshot_needs_no_request():
     [
         {"wait_seconds": 0},
         {"wait_seconds": -1},
-        {"wait_seconds": 21},
+        {"wait_seconds": float("inf")},
         {"wait_seconds": float("nan")},
         {"wait_for": "invalid"},
     ],

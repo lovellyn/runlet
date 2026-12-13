@@ -105,3 +105,12 @@ def test_default_concurrent_job_limits(monkeypatch):
     for configured in (Settings.from_env(), Settings(token="example")):
         assert configured.max_jobs == 10
         assert configured.max_concurrent_jobs_per_workspace == 4
+
+
+def test_status_wait_limit(monkeypatch):
+    monkeypatch.setenv("SANDBOX_TOKEN", "test-token")
+    monkeypatch.setenv("MAX_JOB_STATUS_WAIT_SECONDS", "90")
+    assert Settings.from_env().max_job_status_wait_seconds == 90
+    monkeypatch.setenv("MAX_JOB_STATUS_WAIT_SECONDS", "19")
+    with pytest.raises(ValueError, match="MAX_JOB_STATUS_WAIT_SECONDS"):
+        Settings.from_env()

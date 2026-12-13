@@ -19,7 +19,7 @@ from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from . import audio
-from .config import Settings
+from .config import DEFAULT_STATUS_WAIT_SECONDS, Settings
 from .exports import DOWNLOAD_PATH, Exports
 from .files import Files
 from .images import (
@@ -30,7 +30,7 @@ from .images import (
     MAX_IMAGE_OUTPUT_BYTES,
     MAX_IMAGE_PIXELS,
 )
-from .jobs import MAX_STDIN_BYTES, MAX_WAIT_SECONDS, OUTPUT_BATCH_SECONDS, Jobs, WaitFor
+from .jobs import MAX_ACTION_WAIT_SECONDS, MAX_STDIN_BYTES, OUTPUT_BATCH_SECONDS, Jobs, WaitFor
 from .uploads import UPLOAD_PATH, Uploads
 from .workspaces import Workspaces
 
@@ -194,11 +194,13 @@ def create_app(settings: Settings | None = None):
                 "timeout_seconds": settings.upload_timeout,
             },
             "waiting": {
-                "max_wait_seconds": MAX_WAIT_SECONDS,
-                "output_batch_seconds": OUTPUT_BATCH_SECONDS,
-                "default_wait_for": "completion",
-                "exec_wait_seconds": 2,
-                "status_wait_seconds": MAX_WAIT_SECONDS,
+                "exec": {"default_seconds": 2, "max_seconds": MAX_ACTION_WAIT_SECONDS},
+                "job_status": {
+                    "default_seconds": DEFAULT_STATUS_WAIT_SECONDS,
+                    "max_seconds": settings.max_job_status_wait_seconds,
+                },
+                "job_write_stdin": {"default_seconds": 0, "max_seconds": MAX_ACTION_WAIT_SECONDS},
+                "output_batch_ms": int(OUTPUT_BATCH_SECONDS * 1000),
             },
             "interactive": {
                 "pty": True,
@@ -283,13 +285,16 @@ def create_app(settings: Settings | None = None):
         tty: bool = False,
         rows: int = 24,
         cols: int = 80,
+        max_output_bytes: int | None = None,
     ) -> dict[str, Any]:
         """Run Bash in a workspace. Short commands return results; long commands return a job ID.
 
         wait_for defaults to completion: log writes do not end the wait. Choose output
         for interactive commands; bytes batch for up to 200 ms, with immediate return on
         job exit or a full response. wait_seconds=0 returns immediately. A wait deadline
-        leaves the job running; timeout separately limits job execution.
+        leaves the job running. Wait up to 20 seconds here or use job_status for longer waits.
+        max_output_bytes limits this page to 1..server_info.response_bytes raw output bytes.
+        timeout separately limits job execution.
         Each command starts a fresh shell with workspace-local HOME, TMPDIR and Python venv.
         cwd is relative. stdout/stderr are merged, buffered and bounded. Jobs survive a client
         disconnect; poll job_status with next_cursor for new output. All descendants are stopped
@@ -316,24 +321,27 @@ def create_app(settings: Settings | None = None):
             tty=tty,
             rows=rows,
             cols=cols,
+            max_output_bytes=max_output_bytes,
         )
 
     @mcp.tool(annotations=ToolAnnotations(read_only_hint=True))
     async def job_status(
         job_id: str,
         cursor: int = 0,
-        wait_seconds: float = MAX_WAIT_SECONDS,
+        wait_seconds: float = DEFAULT_STATUS_WAIT_SECONDS,
         wait_for: WaitFor = "completion",
+        max_output_bytes: int | None = None,
     ) -> dict[str, Any]:
         """Wait for completion or batched output, then read from the byte cursor.
 
         Completion mode ignores log writes and returns at job exit or the wait deadline.
         Output mode batches bytes for at most 200 ms after the first observed output;
         a full response or job exit returns immediately. wait_seconds=0 reads immediately.
-        Waits are bounded to 20 seconds and do not cancel the job. Keep next_cursor,
-        has_more, and truncated when collecting logs; drain has_more with immediate reads.
+        See server_info.waiting.job_status.max_seconds for the wait limit. Waiting never
+        cancels a job. max_output_bytes caps this page at 1..server_info.response_bytes.
+        Drain has_more with next_cursor and wait_seconds=0. Check truncated for lost bytes.
         """
-        return await jobs.status(job_id, cursor, wait_seconds, wait_for)
+        return await jobs.status(job_id, cursor, wait_seconds, wait_for, max_output_bytes)
 
     @mcp.tool(annotations=ToolAnnotations(destructive_hint=True))
     async def job_cancel(job_id: str) -> dict[str, Any]:
@@ -348,6 +356,7 @@ def create_app(settings: Settings | None = None):
         expected_input_offset: int | None = None,
         cursor: int = 0,
         wait_seconds: float = 0,
+        max_output_bytes: int | None = None,
     ) -> dict[str, Any]:
         """Send up to 64 KiB of UTF-8 to a running pipe or terminal job, then read output.
 
@@ -357,10 +366,17 @@ def create_app(settings: Settings | None = None):
         Input calls queue per job. expected_input_offset rejects stale/replayed writes; input_offset
         counts bytes accepted for delivery, not consumption by the application. Inspect job_status
         after an interrupted call before retrying. cursor follows job_status; positive
-        wait_seconds always waits for batched output or job exit, up to 20 seconds.
+        wait_seconds waits for batched output or job exit, up to 20 seconds.
+        max_output_bytes caps returned output as in job_status and does not limit input.
         """
         return await jobs.write_stdin(
-            job_id, chars, close_stdin, expected_input_offset, cursor, wait_seconds
+            job_id,
+            chars,
+            close_stdin,
+            expected_input_offset,
+            cursor,
+            wait_seconds,
+            max_output_bytes,
         )
 
     @mcp.tool(annotations=ToolAnnotations(destructive_hint=False))

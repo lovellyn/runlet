@@ -127,8 +127,10 @@ async def exercise(
                 )
                 assert partial.status_code == 206 and partial.content == b"ret"
 
-            assert info["waiting"]["default_wait_for"] == "completion"
-            assert info["waiting"]["max_wait_seconds"] == 20
+            waiting = info["waiting"]
+            assert waiting["exec"]["max_seconds"] == 20
+            assert waiting["job_status"]["max_seconds"] >= 20
+            assert waiting["job_write_stdin"]["max_seconds"] == 20
             prompt = await call(
                 "exec",
                 workspace_id=workspace_id,

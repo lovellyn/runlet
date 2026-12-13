@@ -280,7 +280,14 @@ async def test_live_mcp_schemas_wait_defaults_and_follow_helper(settings):
                     tools["job_status"].input_schema["properties"]["wait_seconds"]["default"] == 20
                 )
                 info = data(await client.call_tool("server_info", {}))
-                assert info["waiting"]["output_batch_seconds"] == 0.2
+                assert info["waiting"] == {
+                    "exec": {"default_seconds": 2, "max_seconds": 20},
+                    "job_status": {"default_seconds": 20, "max_seconds": 300},
+                    "job_write_stdin": {"default_seconds": 0, "max_seconds": 20},
+                    "output_batch_ms": 200,
+                }
+                for name in ("exec", "job_status", "job_write_stdin"):
+                    assert "max_output_bytes" in tools[name].input_schema["properties"]
                 initial = data(
                     await client.call_tool(
                         "exec",
@@ -291,7 +298,7 @@ async def test_live_mcp_schemas_wait_defaults_and_follow_helper(settings):
                         },
                     )
                 )
-                results = [result async for result in follow_job(client, initial)]
+                results = [result async for result in follow_job(client, initial, wait_seconds=300)]
                 assert results[-1]["state"] == "completed"
                 assert "".join(result["output"] for result in results) == "firstlast"
 
@@ -331,3 +338,64 @@ async def test_request_id_retry_can_change_wait_mode_without_starting_a_duplicat
         await jobs.write_stdin(initial["job_id"], "\n")
         final = await asyncio.wait_for(waiting, 2)
         assert final["job_id"] == initial["job_id"] and final["state"] == "completed"
+
+
+async def test_status_only_long_wait_and_per_call_pages(wait_jobs):
+    async with wait_jobs(max_job_status_wait_seconds=60, response_bytes=6) as (jobs, ws):
+        first = await jobs.start(
+            ws.workspace_id, "printf abcdef", max_output_bytes=2, request_id="x"
+        )
+        job_id = first["job_id"]
+        assert first["output"] == "ab" and first["next_cursor"] == 2 and first["has_more"]
+        retry = await jobs.start(
+            ws.workspace_id, "printf abcdef", request_id="x", max_output_bytes=3
+        )
+        assert retry["job_id"] == job_id and retry["output"] == "abc"
+        second = await jobs.status(job_id, cursor=2, wait_seconds=60, max_output_bytes=1)
+        assert second["output"] == "c" and second["next_cursor"] == 3 and second["has_more"]
+        last = await jobs.status(job_id, cursor=3)
+        assert last["output"] == "def" and last["next_cursor"] == 6 and not last["has_more"]
+        with pytest.raises(SandboxError, match="invalid_wait"):
+            await jobs.status(job_id, wait_seconds=60.1)
+        with pytest.raises(SandboxError, match="invalid_wait"):
+            await jobs.write_stdin(job_id, wait_seconds=21)
+
+
+async def test_bad_page_limit_has_no_side_effects(wait_jobs):
+    async with wait_jobs(response_bytes=8) as (jobs, ws):
+        for limit in (0, -1, 9):
+            with pytest.raises(SandboxError, match="invalid_range"):
+                await jobs.start(ws.workspace_id, "true", max_output_bytes=limit)
+        assert not jobs.items
+        job_id = (await jobs.start(ws.workspace_id, "cat", wait_seconds=0))["job_id"]
+        with pytest.raises(SandboxError, match="invalid_range"):
+            await jobs.write_stdin(job_id, "bad", close_stdin=True, max_output_bytes=9)
+        with pytest.raises(SandboxError, match="invalid_range"):
+            await jobs.status(job_id, max_output_bytes=0)
+        result = await jobs.write_stdin(
+            job_id,
+            "hello",
+            close_stdin=True,
+            expected_input_offset=0,
+            wait_seconds=3,
+            max_output_bytes=2,
+        )
+        assert result["output"] == "he" and result["bytes_written"] == 5
+        assert (await jobs.status(job_id, cursor=2))["output"] == "llo"
+
+
+async def test_full_custom_page_skips_output_batch(wait_jobs, monkeypatch):
+    monkeypatch.setattr(module, "OUTPUT_BATCH_SECONDS", 2)
+    async with wait_jobs(max_output_bytes=8, response_bytes=6) as (jobs, ws):
+        job_id = (
+            await jobs.start(ws.workspace_id, "printf abcdefghijkl; read -r x", wait_seconds=0)
+        )["job_id"]
+        await emitted(jobs, job_id, b"ijkl")
+        first = await asyncio.wait_for(
+            jobs.status(job_id, wait_for="output", max_output_bytes=3), 0.5
+        )
+        assert first["truncated"] and first["output"] == "efg" and first["next_cursor"] == 7
+        second = await asyncio.wait_for(
+            jobs.status(job_id, cursor=7, wait_for="output", max_output_bytes=5), 0.5
+        )
+        assert second["output"] == "hijkl" and not second["has_more"]

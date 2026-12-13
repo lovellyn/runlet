@@ -9,13 +9,13 @@ from dataclasses import dataclass, field
 from typing import Literal
 
 from . import runner, terminal
-from .config import Settings
+from .config import DEFAULT_STATUS_WAIT_SECONDS, Settings
 from .errors import SandboxError
 from .workspaces import Workspaces, finish_task, now
 
 MAX_STDIN_BYTES = 65_536
 STDIN_TIMEOUT = 5
-MAX_WAIT_SECONDS = 20
+MAX_ACTION_WAIT_SECONDS = 20
 OUTPUT_BATCH_SECONDS = 0.2
 WaitFor = Literal["completion", "output"]
 JobState = Literal["running", "completed", "failed", "cancelled", "timed_out"]
@@ -108,6 +108,7 @@ class Jobs:
         tty: bool = False,
         rows: int = 24,
         cols: int = 80,
+        max_output_bytes: int | None = None,
     ) -> dict:
         if self._closing:
             raise SandboxError("server_stopping", "Reconnect after the server restarts")
@@ -116,7 +117,8 @@ class Jobs:
         timeout = self.settings.default_timeout if timeout is None else timeout
         if not 0 < timeout <= self.settings.max_timeout:
             raise SandboxError("invalid_timeout", f"Use 0 < timeout <= {self.settings.max_timeout}")
-        self._validate_wait(wait_seconds, wait_for)
+        self._validate_wait(wait_seconds, wait_for, MAX_ACTION_WAIT_SECONDS)
+        limit = self._output_limit(max_output_bytes)
         if request_id is not None and not 1 <= len(request_id) <= 128:
             raise SandboxError("invalid_request_id", "Use 1–128 characters")
         self._validate_size(rows, cols)
@@ -171,7 +173,7 @@ class Jobs:
                 self._requests[key] = job.job_id
             self._active += 1
             job.task = asyncio.create_task(self._run(job, child_env))
-        return await self._wait_snapshot(job, 0, wait_seconds, wait_for)
+        return await self._wait_snapshot(job, 0, wait_seconds, wait_for, limit)
 
     def _evict_completed(self) -> None:
         while len(self.items) >= self.settings.max_job_records:
@@ -312,10 +314,18 @@ class Jobs:
             )
         return end
 
-    def snapshot(self, job: Job, cursor: int) -> dict:
+    def _output_limit(self, max_output_bytes: int | None) -> int:
+        maximum = self.settings.response_bytes
+        if max_output_bytes is None:
+            return maximum
+        if not 1 <= max_output_bytes <= maximum:
+            raise SandboxError("invalid_range", f"Use 1 <= max_output_bytes <= {maximum}")
+        return max_output_bytes
+
+    def _snapshot(self, job: Job, cursor: int, limit: int) -> dict:
         end = self._validate_cursor(job, cursor)
         start = max(cursor, job.output_start)
-        stop = min(end, start + self.settings.response_bytes)
+        stop = min(end, start + limit)
         output = bytes(job.output[start - job.output_start : stop - job.output_start])
         return {
             "job_id": job.job_id,
@@ -341,9 +351,9 @@ class Jobs:
         }
 
     @staticmethod
-    def _validate_wait(wait_seconds: float, wait_for: str) -> None:
-        if not 0 <= wait_seconds <= MAX_WAIT_SECONDS:
-            raise SandboxError("invalid_wait", f"Use 0 <= wait_seconds <= {MAX_WAIT_SECONDS}")
+    def _validate_wait(wait_seconds: float, wait_for: str, maximum: int) -> None:
+        if not 0 <= wait_seconds <= maximum:
+            raise SandboxError("invalid_wait", f"Use 0 <= wait_seconds <= {maximum}")
         if wait_for not in {"completion", "output"}:
             raise SandboxError("invalid_wait", "wait_for must be completion or output")
 
@@ -351,14 +361,16 @@ class Jobs:
         self,
         job_id: str,
         cursor: int = 0,
-        wait_seconds: float = MAX_WAIT_SECONDS,
+        wait_seconds: float = DEFAULT_STATUS_WAIT_SECONDS,
         wait_for: WaitFor = "completion",
+        max_output_bytes: int | None = None,
     ) -> dict:
-        self._validate_wait(wait_seconds, wait_for)
-        return await self._wait_snapshot(self.get(job_id), cursor, wait_seconds, wait_for)
+        self._validate_wait(wait_seconds, wait_for, self.settings.max_job_status_wait_seconds)
+        limit = self._output_limit(max_output_bytes)
+        return await self._wait_snapshot(self.get(job_id), cursor, wait_seconds, wait_for, limit)
 
     async def _wait_snapshot(
-        self, job: Job, cursor: int, wait_seconds: float, wait_for: WaitFor
+        self, job: Job, cursor: int, wait_seconds: float, wait_for: WaitFor, limit: int
     ) -> dict:
         self._validate_cursor(job, cursor)
         if wait_seconds and job.state == "running":
@@ -370,10 +382,10 @@ class Jobs:
                 except TimeoutError:
                     pass
             else:
-                await self._wait_output(job, cursor, wait_seconds)
-        return self.snapshot(job, cursor)
+                await self._wait_output(job, cursor, wait_seconds, limit)
+        return self._snapshot(job, cursor, limit)
 
-    async def _wait_output(self, job: Job, cursor: int, wait_seconds: float) -> None:
+    async def _wait_output(self, job: Job, cursor: int, wait_seconds: float, limit: int) -> None:
         loop = asyncio.get_running_loop()
         deadline = loop.time() + wait_seconds
         batch_deadline = None
@@ -383,7 +395,7 @@ class Jobs:
                 return
             end = job.output_start + len(job.output)
             if end > cursor:
-                if end - max(cursor, job.output_start) >= self.settings.response_bytes:
+                if end - max(cursor, job.output_start) >= limit:
                     return
                 if batch_deadline is None:
                     batch_deadline = min(deadline, current + OUTPUT_BATCH_SECONDS)
@@ -453,8 +465,10 @@ class Jobs:
         expected_input_offset: int | None = None,
         cursor: int = 0,
         wait_seconds: float = 0,
+        max_output_bytes: int | None = None,
     ) -> dict:
-        self._validate_wait(wait_seconds, "output")
+        self._validate_wait(wait_seconds, "output", MAX_ACTION_WAIT_SECONDS)
+        limit = self._output_limit(max_output_bytes)
         try:
             data = chars.encode("utf-8")
         except UnicodeEncodeError as error:
@@ -477,7 +491,7 @@ class Jobs:
             sending = asyncio.create_task(self._send_input(job, data, close_stdin))
             await finish_task(sending)
         return {
-            **await self._wait_snapshot(job, cursor, wait_seconds, "output"),
+            **await self._wait_snapshot(job, cursor, wait_seconds, "output", limit),
             "bytes_written": len(data),
         }
 
@@ -492,7 +506,7 @@ class Jobs:
             assert job.master_fd is not None
             terminal.resize(job.master_fd, rows, cols)
             job.terminal_size = (rows, cols)
-        return self.snapshot(job, 0)
+        return self._snapshot(job, 0, self.settings.response_bytes)
 
     async def cancel(self, job_id: str) -> dict:
         job = self.get(job_id)
@@ -506,7 +520,7 @@ class Jobs:
                     await asyncio.shield(job.task)
 
             await finish_task(asyncio.create_task(stop()))
-        return self.snapshot(job, 0)
+        return self._snapshot(job, 0, self.settings.response_bytes)
 
     async def shutdown(self) -> None:
         self._closing = True

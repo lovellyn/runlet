@@ -17,6 +17,7 @@ The example .env file works with Docker's --env-file, Compose, or Bash source.
 | MAX_JOB_RECORDS | 256 | Retained job records |
 | DEFAULT_JOB_TIMEOUT | 300 | Default job timeout, seconds |
 | MAX_JOB_TIMEOUT | 3600 | Maximum job timeout, seconds |
+| MAX_JOB_STATUS_WAIT_SECONDS | 300 | Maximum job_status wait in whole seconds, at least 20 |
 | MAX_OUTPUT_BYTES | 1048576 | Retained merged output per job, bytes |
 | RESPONSE_BYTES | 65536 | Maximum job output per response, bytes |
 | MAX_FILE_BYTES | 1048576 | Maximum read/write chunk and complete text-edit size |
@@ -53,10 +54,9 @@ Image preview limits are fixed: 10 MiB input, 25 megapixels, 2 MiB output, up to
 dimension is 1600 pixels. PTY dimensions range from 1 to 1000 rows/columns.
 Each stdin write accepts at most 64 KiB of UTF-8.
 
-Wait calls are bounded to 20 seconds. exec and job_status default to completion
-mode with wait_seconds defaults of 2 and 20 respectively. Explicit output mode
-batches for at most 200 ms after observing unread bytes. These fixed limits and
-defaults are reported by server_info.waiting; see [job waits](waits.md).
+Only job_status accepts waits above 20 seconds. Set MAX_JOB_STATUS_WAIT_SECONDS
+to suit the client and gateway timeouts. The default wait remains 20 seconds.
+See [job waits](waits.md) for per-tool limits, batching and output budgets.
 
 PUBLIC_BASE_URL must have no credentials, query, fragment, or whitespace. It is
 configured explicitly rather than derived from request headers. See

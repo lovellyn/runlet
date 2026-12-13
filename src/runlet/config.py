@@ -6,6 +6,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlsplit
 
+DEFAULT_STATUS_WAIT_SECONDS = 20
+
 
 @dataclass(frozen=True)
 class Settings:
@@ -19,6 +21,7 @@ class Settings:
     max_job_records: int = 256
     default_timeout: float = 300
     max_timeout: float = 3600
+    max_job_status_wait_seconds: int = 300
     max_output_bytes: int = 1_048_576
     response_bytes: int = 65_536
     max_file_bytes: int = 1_048_576
@@ -73,6 +76,8 @@ class Settings:
             value = getattr(self, key)
             if not math.isfinite(value) or value <= 0:
                 raise ValueError(f"{key} must be finite and positive")
+        if self.max_job_status_wait_seconds < DEFAULT_STATUS_WAIT_SECONDS:
+            raise ValueError("MAX_JOB_STATUS_WAIT_SECONDS must be at least 20")
         if self.default_timeout > self.max_timeout:
             raise ValueError("default_timeout must not exceed max_timeout")
         if self.response_bytes > self.max_output_bytes:
@@ -117,6 +122,7 @@ class Settings:
             default_timeout=float(os.getenv("DEFAULT_JOB_TIMEOUT", "300")),
             max_timeout=float(os.getenv("MAX_JOB_TIMEOUT", "3600")),
             max_output_bytes=int(os.getenv("MAX_OUTPUT_BYTES", "1048576")),
+            max_job_status_wait_seconds=int(os.getenv("MAX_JOB_STATUS_WAIT_SECONDS", "300")),
             response_bytes=int(os.getenv("RESPONSE_BYTES", "65536")),
             max_file_bytes=int(os.getenv("MAX_FILE_BYTES", "1048576")),
             setup_timeout=float(os.getenv("SETUP_TIMEOUT", "180")),
