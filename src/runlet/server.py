@@ -13,11 +13,12 @@ from typing import Any, Literal
 import uvicorn
 from mcp.server import MCPServer
 from mcp.server.transport_security import TransportSecurityMiddleware, TransportSecuritySettings
-from mcp.types import ImageContent, TextContent, ToolAnnotations
+from mcp.types import AudioContent, ImageContent, TextContent, ToolAnnotations
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from . import audio
 from .config import Settings
 from .exports import DOWNLOAD_PATH, Exports
 from .files import Files
@@ -130,7 +131,7 @@ def create_app(settings: Settings | None = None):
             "Shell jobs share global and per-workspace concurrency limits. "
             "Workspace deletion requires all active operations to finish. "
             "Use exec tty=true for a terminal, job_write_stdin for input, job_resize for size, "
-            "and image_read to inspect screenshots as native image content. "
+            "image_read for screenshots, and audio_read for audio clips. "
             "Use file_export for temporary download links to finished files; links grant access "
             "to one snapshot until expiry or server restart. "
             "Use file_upload to create a single-file upload ticket, then have the harness "
@@ -204,6 +205,13 @@ def create_app(settings: Settings | None = None):
                 "stdin": True,
                 "resize": True,
                 "max_stdin_bytes": MAX_STDIN_BYTES,
+            },
+            "audio": {
+                "mime_type": "audio/wav",
+                "sample_rate_hz": audio.SAMPLE_RATE,
+                "channels": 1,
+                "max_duration_seconds": audio.MAX_DURATION,
+                "max_concurrent_reads": audio.MAX_CONCURRENT_READS,
             },
             "images": {
                 "formats": ["PNG", "JPEG", "WebP", "GIF"],
@@ -376,6 +384,32 @@ def create_app(settings: Settings | None = None):
             ImageContent(
                 type="image", data=base64.b64encode(image.data).decode(), mime_type=image.mime_type
             ),
+        ]
+
+    @mcp.tool(annotations=ToolAnnotations(read_only_hint=True), structured_output=False)
+    async def audio_read(
+        workspace_id: str,
+        path: str,
+        start_seconds: float = 0,
+        duration_seconds: float = audio.MAX_DURATION,
+    ) -> list[TextContent | AudioContent]:
+        """Listen to the first audio track of a workspace audio or video file.
+
+        Returns metadata and native 24 kHz mono WAV audio. Request up to 24 seconds
+        (default 24). Advance start_seconds to inspect another interval.
+        """
+        data, duration = await files.audio(workspace_id, path, start_seconds, duration_seconds)
+        metadata = {
+            "path": path,
+            "start_seconds": start_seconds,
+            "duration_seconds": duration,
+            "sample_rate_hz": audio.SAMPLE_RATE,
+            "channels": 1,
+            "bytes": len(data),
+        }
+        return [
+            TextContent(type="text", text=json.dumps(metadata)),
+            AudioContent(type="audio", data=base64.b64encode(data).decode(), mime_type="audio/wav"),
         ]
 
     @mcp.tool(annotations=ToolAnnotations(read_only_hint=False, destructive_hint=False))

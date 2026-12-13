@@ -67,10 +67,11 @@ async def exercise(
             payload = bytes(range(256)) * 20_000
             checksum = hashlib.sha256(payload).hexdigest()
             names = {tool.name for tool in (await client.list_tools()).tools}
-            assert len(names) == 16, names
+            assert len(names) == 17, names
             assert {
                 "job_resize",
                 "image_read",
+                "audio_read",
                 "job_write_stdin",
                 "file_export",
                 "file_upload",
@@ -166,7 +167,8 @@ async def exercise(
                 + identity_check
                 + 'python -c "import sys; assert sys.version_info >= (3, 12)"; '
                 "node --version; npm --version; git --version; gh --version; "
-                "ffmpeg -version >/dev/null; ffprobe -version >/dev/null; "
+                "ffmpeg -v error -y -f lavfi -i sine=duration=0.1 tone.wav; "
+                "ffprobe -version >/dev/null; "
                 "gcc --version >/dev/null; rg --version >/dev/null; jq --version; "
                 "test -s /usr/local/share/doc/node/LICENSE; "
                 "test -s /usr/local/lib/node_modules/npm/LICENSE; "
@@ -179,6 +181,11 @@ async def exercise(
                 result = await call("job_status", job_id=result["job_id"], wait_seconds=2)
             assert result["state"] == "completed" and result["exit_code"] == 0, result
             assert "toolchain-ok" in result["output"], result
+
+            clip = await client.call_tool(
+                "audio_read", {"workspace_id": workspace_id, "path": "tone.wav"}
+            )
+            assert not clip.is_error and [block.type for block in clip.content] == ["text", "audio"]
 
             jobs = await asyncio.gather(
                 *(

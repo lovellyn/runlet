@@ -9,6 +9,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Literal
 
+from . import audio
 from .errors import SandboxError
 from .images import MAX_CONCURRENT_IMAGES, ImagePreview, preview
 from .workspaces import Workspaces, finish_task
@@ -37,6 +38,18 @@ class Files:
     def __init__(self, workspaces: Workspaces):
         self.workspaces = workspaces
         self._image_slots = asyncio.Semaphore(MAX_CONCURRENT_IMAGES)
+        self._audio_slots = asyncio.Semaphore(audio.MAX_CONCURRENT_READS)
+
+    async def audio(
+        self, workspace_id: str, path: str, start: float, duration: float
+    ) -> tuple[bytes, float]:
+        workspace = self.workspaces.get(workspace_id)
+        with workspace.operation():
+            target = workspace.resolve_path(path)
+            if not target.is_file():
+                raise SandboxError("file_not_found", path)
+            async with self._audio_slots:
+                return await _finish_io(lambda: audio.preview(target, start, duration))
 
     async def image(self, workspace_id: str, path: str, max_dimension: int = 1600) -> ImagePreview:
         workspace = self.workspaces.get(workspace_id)

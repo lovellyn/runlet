@@ -1,5 +1,7 @@
 import base64
 import io
+import json
+import wave
 from dataclasses import replace
 
 import httpx2 as httpx
@@ -80,6 +82,7 @@ async def test_real_mcp_clients_reconnect_and_return_native_images(settings):
                     "job_write_stdin",
                     "job_resize",
                     "image_read",
+                    "audio_read",
                     "file_read",
                     "file_write",
                     "file_edit",
@@ -245,3 +248,34 @@ async def test_unexpected_tool_exceptions_remain_masked(settings, monkeypatch):
                 assert "private-internal-diagnostic" not in text
                 assert "RuntimeError" not in text
                 assert not (await client.call_tool("server_info", {})).is_error
+
+
+async def test_native_audio(settings):
+    app = create_app(settings)
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            headers={"X-Sandbox-Token": settings.token},
+            base_url="http://localhost",
+        ) as http,
+        connect(http) as client,
+    ):
+        workspace = await client.call_tool("workspace_create", {})
+        args = {"workspace_id": workspace.structured_content["workspace_id"], "path": "sound.wav"}
+        source = io.BytesIO()
+        with wave.open(source, "wb") as wav:
+            wav.setparams((1, 2, 8000, 0, "NONE", "NONE"))
+            wav.writeframes(bytes(25 * 8000 * 2))
+        written = await client.call_tool(
+            "file_write",
+            {**args, "encoding": "base64", "content": base64.b64encode(source.getvalue()).decode()},
+        )
+        assert not written.is_error
+        result = await client.call_tool("audio_read", args)
+        assert not result.is_error and result.structured_content is None
+        metadata, block = result.content
+        assert metadata.type == "text" and json.loads(metadata.text)["duration_seconds"] == 24
+        assert block.type == "audio" and block.mime_type == "audio/wav"
+        with wave.open(io.BytesIO(base64.b64decode(block.data))) as clip:
+            assert clip.getparams()[:4] == (1, 2, 24000, 24 * 24000)

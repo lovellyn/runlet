@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Add audio_read for native MCP audio previews from workspace audio and video files.
+
 ## 0.5.2 — 2026-12-02
 
 - Batch streamed upload writes into at most 1 MiB of staging memory per upload.

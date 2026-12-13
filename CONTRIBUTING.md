@@ -1,6 +1,6 @@
 # Contributing
 
-Use Linux and Python 3.12+. Install Bash, Git, and Python venv/ensurepip support.
+Use Linux and Python 3.12+. Install Bash, Git, FFmpeg, and Python venv/ensurepip support.
 Tests use real processes and /proc; a restricted Python runner without /proc
 cannot exercise the process supervisor.
 

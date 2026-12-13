@@ -12,6 +12,7 @@
 | job_cancel | Stop a job and its descendants, including detached sessions |
 | job_write_stdin | Send UTF-8 input or pipe EOF to a running job, with optional input-offset checking |
 | job_resize | Resize a running PTY and notify its foreground process |
+| audio_read | Listen to up to 24 seconds of a workspace audio or video file |
 | image_read | Return a validated screenshot/image as native MCP image content |
 | file_read | Read bounded UTF-8 or base64 file chunks |
 | file_write | Atomically create or replace UTF-8 or base64 files |
@@ -179,6 +180,35 @@ normal job timeout and server lifetime. Reconnect using the same job ID. A shell
 started inside one job retains its own cwd and environment while that job is
 alive; a separate exec starts a new shell. Cancel or finish terminal jobs when
 done so their terminal descriptors and job slots are released.
+
+### Listen to audio
+
+Use `audio_read` to inspect the first audio track of a local file. For example,
+this request returns up to six seconds beginning at 1 minute 30 seconds.
+
+~~~json
+{
+  "workspace_id": "project-task",
+  "path": "recording.mp4",
+  "start_seconds": 90,
+  "duration_seconds": 6
+}
+~~~
+
+The default start is zero. Duration defaults to 24 seconds and may range from
+one sample to 24 seconds. Advance `start_seconds` for another interval.
+The text block reports the path, start, actual duration, sample rate, channel
+count and WAV byte count. The final clip can be shorter than requested.
+An empty interval returns `empty_audio`. Files without a decodable audio track
+return `invalid_audio`.
+
+Pass the native AudioContent block to an audio-capable model. The preview is
+24 kHz mono 16-bit PCM WAV. No structured content or download URL is required.
+Use file_export for the original recording.
+
+FFmpeg must be on the server PATH. Common inputs include WAV, MP3, FLAC, Ogg,
+M4A, MP4 and WebM. Playlists and network inputs are excluded. The server runs
+up to two audio decoders concurrently with a 15-second timeout per decode.
 
 ### Inspect screenshots and images
 

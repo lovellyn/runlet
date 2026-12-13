@@ -1,7 +1,7 @@
 # Runlet
 
 A Linux MCP server that gives trusted development agents workspaces, parallel
-shell jobs, interactive terminals, file editing, and image previews.
+shell jobs, interactive terminals, file editing, and native media previews.
 
 Source repository: [lovellyn/runlet](https://github.com/lovellyn/runlet).
 
@@ -23,6 +23,8 @@ another runtime account.
 - PTYs with stdin, control keys, and explicit terminal resizing.
 - Per-file queued, atomic writes and exact text edits.
 - Native MCP image previews for PNG, JPEG, WebP, and GIF.
+- Native MCP audio previews of up to 24 seconds from audio and video files.
+  Source installations need FFmpeg on PATH. The container includes it.
 - Streamed, checksum-verified uploads through single-use HTTP tickets.
 - Expiring download links to file snapshots, with streamed and resumable transfers.
 - Python, Node.js/npm, Git, build tools, Chromium runtime libraries, and FFmpeg.
