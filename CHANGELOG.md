@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.8.0 — 2026-12-18
 
 - Return successful JSON results only in `structuredContent`. Clients that read
   the JSON text copy from `content` must switch to `structuredContent`.
