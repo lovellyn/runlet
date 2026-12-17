@@ -20,6 +20,15 @@
 | file_export | Snapshot one file and return metadata plus an expiring HTTP download URL |
 | file_upload | Bind one destination, size, and checksum to a single-use HTTP PUT URL |
 
+### Tool results
+
+Read successful JSON results from `structuredContent` (`result.structured_content`
+in the Python SDK). The MCP `content` array is empty. For example, `file_read`
+returns the file chunk in `structuredContent.content`.
+
+`image_read` and `audio_read` return metadata and native media blocks in
+`content` and omit `structuredContent`.
+
 Expected failures return an MCP tool result with isError=true. Its text includes
 the Runlet error code and explanation, such as server_busy, invalid_path,
 edit_ambiguous, or stdin_conflict. Unexpected internal exceptions return a generic

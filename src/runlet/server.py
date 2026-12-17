@@ -8,12 +8,12 @@ import uuid
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from importlib.metadata import version
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 import uvicorn
 from mcp.server import MCPServer
 from mcp.server.transport_security import TransportSecurityMiddleware, TransportSecuritySettings
-from mcp.types import AudioContent, ImageContent, TextContent, ToolAnnotations
+from mcp.types import AudioContent, CallToolResult, ImageContent, TextContent, ToolAnnotations
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
@@ -36,6 +36,13 @@ from .workspaces import Workspaces
 
 APP_VERSION = version("runlet")
 MCP_VERSION = version("mcp")
+
+# Annotated keeps the SDK's object output schema when returning an explicit result.
+JsonResult = Annotated[CallToolResult, dict[str, Any]]
+
+
+def _json_result(data: dict[str, Any]) -> CallToolResult:
+    return CallToolResult(content=[], structured_content=data)
 
 
 class SandboxTokenMiddleware:
@@ -167,9 +174,9 @@ def create_app(settings: Settings | None = None):
         return await uploads.receive(request.path_params["token"], request)
 
     @mcp.tool(annotations=ToolAnnotations(read_only_hint=True))
-    async def server_info() -> dict[str, Any]:
+    async def server_info() -> JsonResult:
         """Inspect the server boot ID and limits. A new boot ID means previous jobs are gone."""
-        return {
+        data = {
             "boot_id": boot_id,
             "server_version": APP_VERSION,
             "mcp_sdk_version": MCP_VERSION,
@@ -231,30 +238,33 @@ def create_app(settings: Settings | None = None):
             },
             "persistence": "Persist SANDBOX_ROOT or explicitly push Git state to recover files",
         }
+        return _json_result(data)
 
     @mcp.tool()
     async def workspace_create(
         repo_url: str | None = None,
         ref: str | None = None,
         workspace_id: str | None = None,
-    ) -> dict[str, Any]:
+    ) -> JsonResult:
         """Create a scratch workspace or clone GitHub HTTPS repo/ref. Reuse existing IDs unchanged.
 
         Omit all arguments for a new scratch workspace. A supplied ID that is missing requires
         repo_url to avoid silently replacing lost work with an empty workspace. Keep the ID,
         repo_url and desired recovery ref outside this server. Dependencies get a fresh Python venv.
         """
-        return {**await workspaces.create(repo_url, ref, workspace_id), "boot_id": boot_id}
+        return _json_result(
+            {**await workspaces.create(repo_url, ref, workspace_id), "boot_id": boot_id}
+        )
 
     @mcp.tool(annotations=ToolAnnotations(read_only_hint=True))
-    async def workspace_list() -> dict[str, Any]:
+    async def workspace_list() -> JsonResult:
         """List local workspaces, checkout state, busy flags and active job counts."""
-        return {"boot_id": boot_id, "workspaces": await workspaces.list()}
+        return _json_result({"boot_id": boot_id, "workspaces": await workspaces.list()})
 
     @mcp.tool(annotations=ToolAnnotations(read_only_hint=True))
-    async def workspace_get(workspace_id: str) -> dict[str, Any]:
+    async def workspace_get(workspace_id: str) -> JsonResult:
         """Inspect an existing workspace and its retained job IDs without changing its checkout."""
-        return {
+        data = {
             **await workspaces.info(workspace_id),
             "boot_id": boot_id,
             "jobs": [
@@ -263,14 +273,15 @@ def create_app(settings: Settings | None = None):
                 if job.workspace_id == workspace_id
             ],
         }
+        return _json_result(data)
 
     @mcp.tool(annotations=ToolAnnotations(destructive_hint=True))
-    async def workspace_delete(workspace_id: str) -> dict[str, Any]:
+    async def workspace_delete(workspace_id: str) -> JsonResult:
         """Delete local files, including unpushed work. Reject active jobs or file operations."""
         result = await workspaces.delete(workspace_id)
         jobs.forget_workspace(workspace_id)
         uploads.forget_workspace(workspace_id)
-        return result
+        return _json_result(result)
 
     @mcp.tool(name="exec", annotations=ToolAnnotations(destructive_hint=True))
     async def execute(
@@ -286,7 +297,7 @@ def create_app(settings: Settings | None = None):
         rows: int = 24,
         cols: int = 80,
         max_output_bytes: int | None = None,
-    ) -> dict[str, Any]:
+    ) -> JsonResult:
         """Run Bash in a workspace. Short commands return results; long commands return a job ID.
 
         wait_for defaults to completion: log writes do not end the wait. Choose output
@@ -309,7 +320,7 @@ def create_app(settings: Settings | None = None):
         tty=true allocates a controlling terminal; rows/cols set its initial size. Terminal output
         includes echo, ANSI sequences and CRLF. Job timeout still applies while waiting for input.
         """
-        return await jobs.start(
+        data = await jobs.start(
             workspace_id,
             command,
             cwd=cwd,
@@ -323,6 +334,7 @@ def create_app(settings: Settings | None = None):
             cols=cols,
             max_output_bytes=max_output_bytes,
         )
+        return _json_result(data)
 
     @mcp.tool(annotations=ToolAnnotations(read_only_hint=True))
     async def job_status(
@@ -331,7 +343,7 @@ def create_app(settings: Settings | None = None):
         wait_seconds: float = DEFAULT_STATUS_WAIT_SECONDS,
         wait_for: WaitFor = "completion",
         max_output_bytes: int | None = None,
-    ) -> dict[str, Any]:
+    ) -> JsonResult:
         """Wait for completion or batched output, then read from the byte cursor.
 
         Completion mode ignores log writes and returns at job exit or the wait deadline.
@@ -341,12 +353,14 @@ def create_app(settings: Settings | None = None):
         cancels a job. max_output_bytes caps this page at 1..server_info.response_bytes.
         Drain has_more with next_cursor and wait_seconds=0. Check truncated for lost bytes.
         """
-        return await jobs.status(job_id, cursor, wait_seconds, wait_for, max_output_bytes)
+        return _json_result(
+            await jobs.status(job_id, cursor, wait_seconds, wait_for, max_output_bytes)
+        )
 
     @mcp.tool(annotations=ToolAnnotations(destructive_hint=True))
-    async def job_cancel(job_id: str) -> dict[str, Any]:
+    async def job_cancel(job_id: str) -> JsonResult:
         """Stop a job and its descendants. File edits and external side effects remain."""
-        return await jobs.cancel(job_id)
+        return _json_result(await jobs.cancel(job_id))
 
     @mcp.tool(annotations=ToolAnnotations(destructive_hint=True))
     async def job_write_stdin(
@@ -357,7 +371,7 @@ def create_app(settings: Settings | None = None):
         cursor: int = 0,
         wait_seconds: float = 0,
         max_output_bytes: int | None = None,
-    ) -> dict[str, Any]:
+    ) -> JsonResult:
         """Send up to 64 KiB of UTF-8 to a running pipe or terminal job, then read output.
 
         Sends chars exactly; include a newline to submit a terminal line. Control characters
@@ -369,7 +383,7 @@ def create_app(settings: Settings | None = None):
         wait_seconds waits for batched output or job exit, up to 20 seconds.
         max_output_bytes caps returned output as in job_status and does not limit input.
         """
-        return await jobs.write_stdin(
+        data = await jobs.write_stdin(
             job_id,
             chars,
             close_stdin,
@@ -378,11 +392,12 @@ def create_app(settings: Settings | None = None):
             wait_seconds,
             max_output_bytes,
         )
+        return _json_result(data)
 
     @mcp.tool(annotations=ToolAnnotations(destructive_hint=False))
-    async def job_resize(job_id: str, rows: int, cols: int) -> dict[str, Any]:
+    async def job_resize(job_id: str, rows: int, cols: int) -> JsonResult:
         """Resize a running PTY to 1–1000 rows/columns and notify its foreground process."""
-        return await jobs.resize(job_id, rows, cols)
+        return _json_result(await jobs.resize(job_id, rows, cols))
 
     @mcp.tool(annotations=ToolAnnotations(read_only_hint=True), structured_output=False)
     async def image_read(
@@ -429,7 +444,7 @@ def create_app(settings: Settings | None = None):
         ]
 
     @mcp.tool(annotations=ToolAnnotations(read_only_hint=False, destructive_hint=False))
-    async def file_export(workspace_id: str, path: str) -> dict[str, Any]:
+    async def file_export(workspace_id: str, path: str) -> JsonResult:
         """Snapshot one workspace file and return metadata plus an expiring download URL.
 
         Requires PUBLIC_BASE_URL. Anyone holding the URL can download this single snapshot
@@ -437,7 +452,7 @@ def create_app(settings: Settings | None = None):
         and workspace deletion. Native file writes/edits queue with the snapshot copy; stop
         shell writers before exporting. Use shell tools to ZIP directories first.
         """
-        return await exports.create(workspace_id, path)
+        return _json_result(await exports.create(workspace_id, path))
 
     @mcp.tool(annotations=ToolAnnotations(destructive_hint=True))
     async def file_upload(
@@ -446,7 +461,7 @@ def create_app(settings: Settings | None = None):
         size_bytes: int,
         sha256: str,
         overwrite: bool = False,
-    ) -> dict[str, Any]:
+    ) -> JsonResult:
         """Create an expiring single-use ticket for streaming one file into a workspace.
 
         Requires PUBLIC_BASE_URL. The harness sends raw bytes to upload_url with HTTP PUT;
@@ -456,7 +471,7 @@ def create_app(settings: Settings | None = None):
         through the native file queue. Existing files require overwrite=true. Tickets expire
         on workspace deletion or server restart. Gateway authentication still applies.
         """
-        return uploads.create(workspace_id, path, size_bytes, sha256, overwrite)
+        return _json_result(uploads.create(workspace_id, path, size_bytes, sha256, overwrite))
 
     @mcp.tool(annotations=ToolAnnotations(read_only_hint=True))
     async def file_read(
@@ -465,9 +480,9 @@ def create_app(settings: Settings | None = None):
         offset: int = 0,
         max_bytes: int = 65_536,
         encoding: Literal["utf-8", "base64"] = "utf-8",
-    ) -> dict[str, Any]:
+    ) -> JsonResult:
         """Read a bounded relative file chunk. Use base64 for exact binary or UTF-8 chunks."""
-        return await files.read(workspace_id, path, offset, max_bytes, encoding)
+        return _json_result(await files.read(workspace_id, path, offset, max_bytes, encoding))
 
     @mcp.tool(annotations=ToolAnnotations(destructive_hint=True))
     async def file_write(
@@ -475,13 +490,13 @@ def create_app(settings: Settings | None = None):
         path: str,
         content: str,
         encoding: Literal["utf-8", "base64"] = "utf-8",
-    ) -> dict[str, Any]:
+    ) -> JsonResult:
         """Atomically create/replace a file. Writes to the same resolved path queue.
 
         Different files run in parallel, alongside shell jobs. Shell commands do not participate
         in native file locks.
         """
-        return await files.write(workspace_id, path, content, encoding)
+        return _json_result(await files.write(workspace_id, path, content, encoding))
 
     @mcp.tool(annotations=ToolAnnotations(destructive_hint=True))
     async def file_edit(
@@ -490,7 +505,7 @@ def create_app(settings: Settings | None = None):
         old_text: str,
         new_text: str,
         replace_all: bool = False,
-    ) -> dict[str, Any]:
+    ) -> JsonResult:
         """Edit an existing UTF-8 file by exact text replacement, without rewriting it in the call.
 
         old_text must match exactly one location unless replace_all=true. Include surrounding
@@ -500,7 +515,7 @@ def create_app(settings: Settings | None = None):
         Writes are atomic and preserve permissions/newlines. Both the current file and edited
         result must fit MAX_FILE_BYTES. No shell or Git command is run.
         """
-        return await files.edit(workspace_id, path, old_text, new_text, replace_all)
+        return _json_result(await files.edit(workspace_id, path, old_text, new_text, replace_all))
 
     app = mcp.streamable_http_app(
         stateless_http=True,

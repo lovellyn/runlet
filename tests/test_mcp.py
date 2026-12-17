@@ -69,8 +69,8 @@ async def test_real_mcp_clients_reconnect_and_return_native_images(settings):
             base_url="http://localhost",
         ) as http:
             async with connect(http) as client:
-                names = {tool.name for tool in (await client.list_tools()).tools}
-                assert names == {
+                tools = (await client.list_tools()).tools
+                assert {tool.name for tool in tools} == {
                     "server_info",
                     "workspace_create",
                     "workspace_list",
@@ -89,8 +89,15 @@ async def test_real_mcp_clients_reconnect_and_return_native_images(settings):
                     "file_export",
                     "file_upload",
                 }
+                for tool in tools:
+                    if tool.name in {"image_read", "audio_read"}:
+                        assert tool.output_schema is None
+                    else:
+                        assert tool.output_schema["type"] == "object", tool.name
+
                 result = await client.call_tool("workspace_create", {})
                 assert not result.is_error, result
+                assert result.content == []
                 workspace_id = result.structured_content["workspace_id"]
                 result = await client.call_tool(
                     "file_write",
@@ -107,6 +114,12 @@ async def test_real_mcp_clients_reconnect_and_return_native_images(settings):
                     },
                 )
                 assert result.structured_content["replacements"] == 1
+                result = await client.call_tool(
+                    "file_read", {"workspace_id": workspace_id, "path": "message.txt"}
+                )
+                assert result.content == []
+                assert result.structured_content["content"] == "hello, edited"
+
                 image = io.BytesIO()
                 Image.new("RGB", (48, 24), "blue").save(image, format="PNG")
                 await client.call_tool(
@@ -136,10 +149,12 @@ async def test_real_mcp_clients_reconnect_and_return_native_images(settings):
                     },
                 )
                 assert not result.is_error, result
+                assert result.content == []
                 job_id = result.structured_content["job_id"]
             async with connect(http) as client:
                 await app.state.services.jobs.get(job_id).task
                 result = await client.call_tool("job_status", {"job_id": job_id})
+                assert result.content == []
                 assert result.structured_content["state"] == "completed"
                 assert result.structured_content["output"] == "hello, edited"
                 missing = await client.call_tool(

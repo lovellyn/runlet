@@ -61,6 +61,8 @@ async def exercise(
             async def call(name: str, **arguments) -> dict:
                 result = await client.call_tool(name, arguments)
                 assert not result.is_error, result.content
+                assert result.content == [], name
+                assert isinstance(result.structured_content, dict), name
                 return result.structured_content
 
             info = await call("server_info")

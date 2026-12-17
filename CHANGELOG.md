@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Return successful JSON results only in `structuredContent`. Clients that read
+  the JSON text copy from `content` must switch to `structuredContent`.
+  Errors and native image and audio results still use `content`.
+
 ## 0.7.0 — 2026-12-14
 
 - Allow job_status to wait up to MAX_JOB_STATUS_WAIT_SECONDS (default 300).
